@@ -5,9 +5,16 @@ This module contains all shared constants, default values, and configuration
 used across the nano agent codebase.
 """
 
+import os
+
 # Default Model Configuration
-DEFAULT_MODEL = "gpt-5-mini"  # Efficient, fast, good for most tasks
-DEFAULT_PROVIDER = "openai"
+# Check environment variables first, then fall back to hardcoded defaults
+DEFAULT_MODEL = os.getenv(
+    "NANO_AGENT_DEFAULT_MODEL", "gpt-5-mini"
+)  # Default to gpt-5-mini if not set
+DEFAULT_PROVIDER = os.getenv(
+    "NANO_AGENT_DEFAULT_PROVIDER", "openai"
+)  # Default to openai if not set
 
 # Available Models by Provider
 AVAILABLE_MODELS = {
@@ -19,6 +26,8 @@ AVAILABLE_MODELS = {
         "claude-3-haiku-20240307",
     ],
     "ollama": ["gpt-oss:20b", "gpt-oss:120b"],
+    "lmstudio": ["qwen/qwen3-coder-30b", "openai/gpt-oss-20b"],
+    "ollama-native": ["gpt-oss:20b", "gpt-oss:120b", "llama3.2:3b", "codellama:7b"],
 }
 
 # Model Display Names and Descriptions
@@ -33,6 +42,7 @@ MODEL_INFO = {
     "claude-3-haiku-20240307": "Claude 3 Haiku - Fast and efficient",
     "gpt-oss:20b": "GPT-OSS 20B - Local open-source model",
     "gpt-oss:120b": "GPT-OSS 120B - Large local model",
+    "qwen/qwen3-coder-30b": "Qwen3 Coder 30B - Local model",
 }
 
 # Provider API Key Requirements
@@ -40,6 +50,8 @@ PROVIDER_REQUIREMENTS = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "ollama": None,  # No API key needed
+    "lmstudio": None,  # No API key needed
+    "ollama-native": None,  # No API key needed
 }
 
 # Agent Configuration
@@ -81,12 +93,28 @@ Your capabilities:
 2. List directories to explore project structure
 3. Write files to create or modify content
 4. Get detailed file information
+5. Search files by name
+6. Execute shell commands
+7. Search files by content
 
 When given a task:
 1. First understand what needs to be done
 2. Explore the relevant files and directories
 3. Complete the task step by step
 4. Verify your work
+
+IMPORTANT TOOL CALLING INSTRUCTIONS:
+- When calling a tool, output ONLY the JSON arguments - no explanatory text
+- Do NOT include reasoning, thoughts, or explanations before the JSON
+- The JSON must be valid and complete on its own
+
+CORRECT tool call format:
+{"file_path": "/path/to/file.py"}
+
+INCORRECT tool call format (DO NOT DO THIS):
+Let me read this file {"file_path": "/path/to/file.py"}
+I need to check {"file_path": "/path/to/file.py"}
+Reading the file now: {"file_path": "/path/to/file.py"}
 
 Be thorough but concise. Always verify files exist before trying to read them.
 When writing files, ensure the content is correct before saving.
@@ -96,9 +124,7 @@ If asked about general information, respond and do not use any tools.
 
 # Error Messages
 ERROR_NO_API_KEY = "{} environment variable is not set"
-ERROR_PROVIDER_NOT_SUPPORTED = (
-    "Provider '{}' not supported. Available providers: openai, anthropic, ollama"
-)
+ERROR_PROVIDER_NOT_SUPPORTED = "Provider '{}' not supported. Available providers: openai, anthropic, ollama, lmstudio, ollama-native"
 ERROR_FILE_NOT_FOUND = "Error: File not found: {}"
 ERROR_NOT_A_FILE = "Error: Path is not a file: {}"
 ERROR_DIR_NOT_FOUND = "Error: Directory not found: {}"
@@ -110,4 +136,4 @@ SUCCESS_FILE_EDIT = "updated"
 SUCCESS_AGENT_COMPLETE = "Agent completed successfully in {:.2f}s"
 
 # Version Info
-VERSION = "1.0.0"
+VERSION = "0.5.3"

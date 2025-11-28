@@ -1,509 +1,788 @@
-# Nano Agent
-> Watched how we used GPT-5 and Claude Code with nano-agents [here](https://youtu.be/tcZ3W8QYirQ).
+# Nano Agent - Production MCP Server for Autonomous AI Agents
 
-**What?** A MCP Server for experimental, small scale engineering agents with multi-provider LLM support.
-
-**Why?** To test and compare **Agentic** Capabilities of Cloud and Local LLMs across Performance, Speed, and Cost.
-
-> "It's not about a single prompt call anymore. It's about how well your agent chains together multiple tools to accomplish real engineering results on your behalf." - From our evaluation
+**Multi-provider LLM support • Enterprise security • Session management • Task delegation**
 
 <img src="images/nano-agent.png" alt="Nano Agent" style="max-width: 800px;">
 
-### 🎬 See It In Action
+## What is Nano Agent?
 
-**Multi-Model Evaluation Flow** - Watch 9 models (GPT-5, Claude Opus, Local GPT-OSS) running in parallel on the same M4 Max:
-<img src="images/multi-model-eval-flow.gif" alt="Multi-Model Evaluation Flow" style="max-width: 800px;">
+Nano Agent is a evolving MCP (Model Context Protocol) server that provides autonomous AI agents with file system capabilities, enterprise-grade security, and seamless multi-provider support. Whether you're using OpenAI's GPT-5, Anthropic's Claude, or local Ollama models, Nano Agent delivers consistent, powerful agent capabilities through a unified interface.
 
-**Model Comparison: GPT-5 vs Local Models** - Surprising results: GPT-OSS 20B/120B running on-device with $0.00 cost:
-<img src="images/model-comparison-gpt5-oss.gif" alt="Model Comparison GPT-5 vs OSS" style="max-width: 800px;">
+### Why Nano Agent?
 
-### 🔥 Key Findings from Our Testing
+- **🚀 Production Ready**: Battle-tested with real workloads and comprehensive testing
+- **🔐 Enterprise Security**: Fine-grained permissions, path restrictions, read-only mode
+- **🤖 Unlimited Models**: Use ANY model from ANY provider - no hardcoded restrictions
+- **⚙️ Flexible Configuration**: Hierarchical YAML/JSON config with environment overrides
+- **💬 Interactive Mode**: Rich terminal UI with session management and command completion
+- **🔗 Hook System**: Customizable pre/post execution hooks for workflow automation
+- **📦 5-Minute Setup**: Install scripts for all platforms with auto-configuration
+- **🎯 Commands & Agents**: Extensible markdown-based commands and agent profiles
+- **🧠 Agent Skills**: Modular, auto-triggered capabilities that extend agent expertise
+- **💰 Cost Tracking**: Token usage and cost estimation across all providers
+- **📚 Comprehensive Docs**: Extensive guides for MCP, CLI, setup, and migration
 
-- **Surprising Winners**: GPT-5 Nano/Mini often outperform larger models when factoring in speed and cost
-- **Local Revolution**: GPT-OSS 20B/120B models complete real agentic coding tasks on M4 Max (128GB RAM)
-- **Cost Reality Check**: Claude Opus 4.1 is extraordinarily expensive - performance isn't everything
-- **The Trade-off Triangle**: Performance vs Speed vs Cost - you don't always need the most expensive model
+## Quick Start
+
+### Install in 5 Minutes
+
+```bash
+# macOS/Linux
+curl -fsSL https://raw.githubusercontent.com/meirm/nano-agent/main/apps/nano_agent_mcp_server/install.sh | bash
+
+# Windows PowerShell
+iwr https://raw.githubusercontent.com/meirm/nano-agent/main/apps/nano_agent_mcp_server/install.ps1 | iex
+```
+
+### Try It Out
+
+**In Claude Desktop** (look for the 🔌 icon):
+```
+Use nano-agent to analyze this project's architecture
+Use nano-agent to create a Python web scraper with error handling
+Use nano-agent in read-only mode to audit security vulnerabilities
+Generate a README file for this project
+Check code formatting across the codebase
+Write release notes for the latest changes
+```
+
+**Via CLI**:
+```bash
+# Interactive mode with rich terminal UI (default when no arguments)
+nano-cli
+nano-cli  --provider ollama --model gpt-oss:20b
+
+# Quick test with any model using -p/--prompt flag
+nano-cli -p "Create a hello world script" --model gpt-5-mini
+
+# Safe exploration with read-only mode
+nano-cli -p "Analyze this codebase" --read-only
+
+# Use ANY model from ANY provider
+nano-cli -p "Write a function" --model llama3.2:latest --provider ollama
+
+# List available models
+nano-cli list-models --provider ollama
+
+# Continue conversation with session persistence
+nano-cli -p "Add error handling to that function" --continue
+
+# Use custom commands and agents
+nano-cli -p '/analyze "Review this code for security issues"'
+nano-cli -p "Explain this code" --agent analyst
+
+# Skills automatically trigger based on your prompt
+nano-cli -p "Generate a README for this project"
+nano-cli -p "Check code formatting and style"
+nano-cli -p "Write release notes for version 1.0"
+
+# Alternative: use 'run' command (equivalent to -p flag)
+nano-cli run "Create a hello world script"
+```
+
+## Core Features
+
+### 🤖 Flexible Multi-Provider Support
+
+**Use ANY model from ANY provider** - no hardcoded restrictions:
+
+| Provider | Example Models | Configuration |
+|----------|---------------|---------------|
+| **OpenAI** | GPT-5, GPT-4o, or any model | API key required |
+| **Anthropic** | Claude models or any via API | API key required |
+| **Ollama** | Any local model you've pulled | No API key needed |
+| **Custom** | Your own endpoints | Fully configurable |
+
+```bash
+# Use well-known models
+nano-cli -p "Analyze code" --model gpt-5 --provider openai
+nano-cli -p "Analyze code" --model claude-3-haiku --provider anthropic
+
+# Use ANY Ollama model - not limited to a predefined list
+nano-cli -p "Analyze code" --model llama3.2:latest --provider ollama
+nano-cli -p "Analyze code" --model mistral:7b --provider ollama
+nano-cli -p "Analyze code" --model qwen2.5-coder:3b --provider ollama
+
+# Configure custom providers in ~/.config/nano-cli/config.yaml
+nano-cli -p "Analyze code" --model custom-model --provider my-provider
+```
+
+### 🔐 Enterprise Security
+
+**Fine-Grained Permissions**
+```python
+# Control exactly what the agent can do
+result = await prompt_nano_agent(
+    "Work on authentication",
+    allowed_tools=["read_file", "write_file"],  # No editing
+    allowed_paths=["./src/auth"],              # Restricted to auth module
+    blocked_paths=["./src/auth/secrets"],      # Protect sensitive files
+    read_only=False                            # Allow writes in allowed paths
+)
+```
+
+**Read-Only Mode for Safe Exploration**
+
+Via MCP (Claude Desktop):
+```python
+# Analyze without any risk of modification
+result = await prompt_nano_agent_readonly(
+    "Perform a comprehensive security audit"
+)
+# ✅ Can read files, analyze code, generate reports
+# ❌ Cannot modify, create, or delete anything
+```
+
+Via CLI:
+```bash
+# Safe exploration with --read-only flag
+nano-cli -p "Audit the codebase for vulnerabilities" --read-only
+nano-cli -p "Analyze architecture and create documentation" --read-only
+
+# The agent will only have access to:
+# ✅ read_file, list_directory, get_file_info
+# ❌ write_file and edit_file are blocked
+```
+
+### 🔧 Intelligent Tool Call Management
+
+**Control agent iterations with precision** - prevent runaway operations or extend limits for complex tasks:
+
+**CLI Control**
+```bash
+# Limit tool calls for safety
+nano-cli -p "Analyze project" --max-tool-calls 10
+
+# Allow unlimited calls for complex operations
+nano-cli -p "Refactor entire codebase" --unlimited-tool-calls
+
+# Default is 20 tool calls
+nano-cli -p "Normal task"  # Uses default limit
+```
+
+**Configuration**
+```yaml
+# ~/.config/nano-cli/config.yaml
+max_tool_calls: 30  # Increase default limit
+```
+
+**Smart Error Handling**
+- Clean error messages when limits are reached
+- No stack traces exposed to users
+- Helpful feedback: "Maximum tool calls (20) reached. The agent needs more iterations to complete the task."
+
+**Use Cases**
+- **Safety**: Limit operations when testing or exploring
+- **Complex Tasks**: Remove limits for large refactoring or analysis
+- **Resource Control**: Prevent excessive API calls and costs
+
+### 💬 Session Management
+
+**Persistent Conversations**
+```bash
+# Start a project
+nano-cli -p "Create a Flask API" --new
+# Returns: session_abc123
+
+# Continue with context (agent remembers everything)
+nano-cli -p "Add user authentication" --continue
+nano-cli -p "Add input validation" --continue
+nano-cli -p "Write unit tests" --continue
+
+# Or use specific session
+nano-cli -p "Add logging" --session session_abc123
+```
+
+**Session Features**
+- Conversation history preservation
+- Token usage tracking per session
+- Model/provider settings persistence
+- Multi-project management
+- Cost tracking and analytics
+
+### 🎯 HOP/LOP Task Delegation System
+
+The HOP/LOP pattern enables sophisticated multi-agent task delegation for complex workflows:
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│ HIGHER ORDER PROMPT (HOP) - Task Orchestrator               │
+│   • Accepts complex multi-part tasks                        │
+│   • Delegates subtasks to specialized agents                │
+│   • Coordinates parallel execution                          │
+│   • Aggregates and synthesizes results                      │
+└─────────────────────────────────────────────────────────────┘
+                            │
+                    Delegates Tasks To
+                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│ LOWER ORDER PROMPTS (LOPs) - Specialized Agents            │
+│   • Code Analysis Agent (read-only, security-focused)      │
+│   • Implementation Agent (write access, specific paths)    │
+│   • Testing Agent (test directory access)                  │
+│   • Documentation Agent (markdown generation)              │
+│   • Review Agent (read-only, quality checks)               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Example: Complex Feature Implementation**
+```python
+# HOP orchestrates the entire feature
+hop_prompt = "Implement user authentication with tests and docs"
+
+# HOP automatically delegates to LOPs:
+# 1. Analysis LOP: Reviews existing code structure
+# 2. Implementation LOP: Creates auth module
+# 3. Testing LOP: Writes unit tests
+# 4. Documentation LOP: Generates API docs
+# 5. Review LOP: Validates implementation
+
+# All agents work in parallel where possible
+# Results are synthesized into cohesive output
+```
+
+### 🛠️ Rich Development Experience
+
+**Interactive Mode with Enhanced UI**
+```bash
+nano-cli 
+# Features:
+# - Rich terminal UI with colors and tables
+# - Command history with arrow keys
+# - Tab completion for commands
+# - Welcome messages and helpful tips
+# - Session persistence across runs
+# - Real-time token tracking
+# - Markdown rendering in terminal
+```
+
+**Command & Agent System**
+```bash
+# Create custom command templates
+nano-cli commands create code-review
+nano-cli -p '/code-review "src/auth"'
+
+# Use specialized agents
+nano-cli -p "Analyze code" --agent analyst
+nano-cli -p "Write tests" --agent coder
+nano-cli -p "Generate ideas" --agent creative
+
+# List available commands and agents
+nano-cli commands list
+nano-cli agents list
+```
+
+### 🧠 Agent Skills System
+
+**Modular, auto-triggered capabilities** - Skills are reusable expertise packages that automatically activate when relevant to the user's prompt.
+
+**What are Skills?**
+
+Skills are directories with `SKILL.md` files that:
+- **Auto-trigger**: Automatically matched based on user prompts and keywords
+- **Package expertise**: Bundle instructions, metadata, templates, and resources
+- **Progressive disclosure**: Load content in stages (metadata → instructions → resources) to optimize context usage
+- **Permission-aware**: Respect `allowed_tools` configuration for security
+
+**Built-in Skills**
+
+Nano Agent comes with several built-in skills:
+
+```bash
+# List all available skills
+nano-cli skills list
+
+# Show details about a specific skill
+nano-cli skills show readme-generator
+
+# Skills automatically trigger when you ask relevant questions:
+nano-cli -p "Generate a README for this project"
+# → Automatically uses readme-generator skill
+
+nano-cli -p "Check code formatting across all Python files"
+# → Automatically uses code-formatting-checker skill
+
+nano-cli -p "Write release notes for version 1.0"
+# → Automatically uses write-release-notes skill
+
+nano-cli -p "Perform a security audit on this skill"
+# → Automatically uses security-audit skill
+```
+
+**Skill Structure**
+
+Skills are stored in `~/.nano-cli/skills/` or `.nano-cli/skills/` (project-local):
+
+```
+skill-name/
+├── SKILL.md          # Main skill file (required) with YAML frontmatter
+├── examples/         # Optional: Example files
+├── templates/        # Optional: Template files
+└── scripts/          # Optional: Helper scripts
+```
+
+**Creating Custom Skills**
+
+```markdown
+---
+name: my-skill
+description: Use when the user asks to [trigger keywords]. 
+            Include keywords that should match this skill.
+tools: ["read_file", "write_file"]
+---
+
+# My Skill
+
+## Instructions
+
+Detailed step-by-step instructions for the agent...
+
+### Step 1: Analyze
+
+[Instructions]
+
+### Step 2: Generate
+
+[Instructions]
+```
+
+**Progressive Disclosure**
+
+Skills load content in stages:
+1. **Metadata** (always loaded): YAML frontmatter - ~100 tokens
+2. **Instructions** (when triggered): Full `SKILL.md` - ~5k tokens  
+3. **Resources** (as needed): Additional files - loaded on-demand
+
+This allows many skills without context penalty.
+
+**Permission System**
+
+Skills respect `allowed_tools` configuration:
+
+```bash
+# Enable skills system (required)
+nano-cli -p "Task" --allowed-tools skill read_file
+
+# Skills without tools: line are always loaded (when skills enabled)
+# Skills with tools: line only load if all required tools are allowed
+nano-cli skills list  # Shows enabled/disabled status with reasons
+```
+
+📖 **[Complete Skills Documentation](examples/skills/README.md)** - Examples, structure, and best practices
+
+**Output Formats**
+```bash
+nano-cli -p "Task" -f rich     # Beautiful terminal output (default)
+nano-cli -p "Task" -f json     # Structured JSON for scripts
+nano-cli -p "Task" -f simple   # Plain text for piping
+nano-cli -p "Task" -f markdown # Formatted markdown output
+```
+
+### 🔗 Hook System for Automation
+
+**Customize agent behavior with hooks** - Run custom scripts at specific execution points for validation, monitoring, security checks, and logging.
+
+📖 **[Complete Hook Documentation](HOOKS.md)** - Setup, configuration, examples, and best practices
+
+### ⚙️ Flexible Configuration System
+
+**Hierarchical configuration** with multiple levels:
+```yaml
+# ~/.config/nano-cli/config.yaml
+providers:
+  ollama:
+    base_url: "http://localhost:11434/v1"
+    models:
+      - gpt-oss:20b
+      - mistral:latest
+  custom:
+    base_url: "https://your-api.com/v1"
+    api_key: "${CUSTOM_API_KEY}"
+    
+defaults:
+  provider: ollama
+  model: gpt-oss:20b
+  max_tool_calls: 30
+  temperature: 0.7
+```
+
+**Environment variable overrides**:
+```bash
+export NANO_AGENT_DEFAULT_PROVIDER=ollama
+export NANO_AGENT_DEFAULT_MODEL=gpt-oss:120b
+export NANO_AGENT_MAX_TOOL_CALLS=50
+```
+
+### 🛠️ Enhanced Tool System
+
+**Expanded tool suite with new capabilities**:
+```python
+# File Operations
+- read_file       # Read any file with encoding support
+- write_file      # Create/overwrite files  
+- edit_file       # Precise string replacements
+- list_directory  # Browse file system
+- get_file_info   # Metadata, size, permissions
+
+# Search & Analysis (NEW)
+- grep_search     # Search for patterns in files using regex
+- search_files    # Find files by pattern matching
+- bash_command    # Execute shell commands safely
+- get_current_time # Time utilities for scheduling
+```
+
+**MCP Integration Features**:
+- Tool call limits for safety
+- Granular permission control
+- Path-based access restrictions
+- Read-only mode support
+
+## Architecture
+
+### Nested Agent System
+
+Nano Agent implements a sophisticated nested agent architecture:
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│ OUTER AGENT (Claude Desktop, VS Code, etc.)                 │
+│   • Communicates via MCP protocol                          │
+│   • Sees high-level tools (prompt_nano_agent)              │
+│   • Manages user interaction                               │
+└─────────────────────────────────────────────────────────────┘
+                            │
+                        MCP Protocol
+                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│ NANO-AGENT MCP SERVER                                       │
+│   • Session management                                      │
+│   • Permission enforcement                                  │
+│   • Provider abstraction                                    │
+│   • Token tracking                                          │
+└─────────────────────────────────────────────────────────────┘
+                            │
+                    Creates & Manages
+                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│ INNER AGENT (OpenAI SDK)                                    │
+│   • File system tools                                       │
+│   • Autonomous execution                                    │
+│   • Multi-turn reasoning                                    │
+│   • Tool chaining                                           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## Use Cases
+
+### 🔍 Code Analysis & Auditing
+```python
+# Security audit without modification risk
+await prompt_nano_agent_readonly(
+    "Scan for OWASP top 10 vulnerabilities and generate report"
+)
+
+# Architecture analysis
+await prompt_nano_agent_readonly(
+    "Create a dependency graph and identify circular dependencies"
+)
+```
+
+### 🚀 Autonomous Development
+```python
+# Build complete features
+await prompt_nano_agent(
+    "Implement REST API with authentication, validation, and tests",
+    allowed_paths=["./src", "./tests"],
+    session_id="feature-api"
+)
+
+# Iterative refinement
+await prompt_nano_agent(
+    "Add rate limiting and caching",
+    session_id="feature-api"  # Continues with context
+)
+```
+
+### 📊 Multi-Model Comparison
+```bash
+# Compare different models on the same task
+for model in gpt-5-mini claude-3-haiku gpt-oss:20b; do
+  nano-cli -p "Optimize this function" --model $model
+done
+```
+
+### 🎓 Learning & Exploration
+```python
+# Safe exploration of unfamiliar codebases
+await prompt_nano_agent_readonly(
+    "Explain how this authentication system works",
+    temperature=0.3  # Lower temperature for consistent explanations
+)
+```
+
+## Advanced Features
+
+### Model Configuration
+```python
+result = await prompt_nano_agent(
+    "Creative writing task",
+    model="gpt-5",
+    temperature=1.5,      # Higher creativity
+    max_tokens=2000,      # Longer responses
+    session_id="writing"
+)
+```
+
+### Tool Restrictions
+```python
+# Development with guardrails
+result = await prompt_nano_agent(
+    "Refactor the payment module",
+    allowed_tools=["read_file", "edit_file"],  # Can't create new files
+    blocked_paths=["./src/payments/stripe_keys.py"],
+    allowed_paths=["./src/payments"]
+)
+
+# Enable Skills system and specific tools
+result = await prompt_nano_agent(
+    "Generate documentation",
+    allowed_tools=["skill", "read_file", "write_file"]  # Enable skills + file ops
+)
+```
+
+### Cost Tracking
+```python
+# Get detailed cost breakdown
+info = await get_session_info("my-session")
+print(f"Total tokens: {info['total_tokens']}")
+print(f"Total cost: ${info['total_cost']}")
+print(f"Model: {info['model']}")
+```
 
 ## Installation
 
-### Quick Install (Recommended)
+### Requirements
+- Python 3.9+
+- 5 minutes of your time
 
-- Install [Astral UV](https://docs.astral.sh/uv/getting-started/installation/)
-- Setup [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview)
-- Setup [Ollama](https://ollama.com/)
-- Get your OpenAI API key and Anthropic API key
-- Setup dotenv
-  - `cp ./.env.sample ./.env` and fill out variables
-  - `cp ./apps/nano_agent_mcp_server/.env.sample ./apps/nano_agent_mcp_server/.env` and fill out variables
-- Clone the repository
-  - `git clone https://github.com/disler/nano-agent`
-- Global Install `nano-agent` to expose it for Claude Code (any mcp client)
-  - `cd nano-agent/apps/nano_agent_mcp_server`
-  - `./scripts/install.sh`
-  - `uv tool install -e .`
-- cp `.mcp.json.sample` to `.mcp.json` to use `nano-agent`
-- You should end up with a `.mcp.json` file that looks like this:
-```json
-{
-  "mcpServers": {
-    "nano-agent": {
-      "command": "nano-agent",
-      "args": []
-    }
-  }
-}
-```
-- You can also test without installing `nano-agent` globally by running it this directory with
-```json
-{
-  "mcpServers": {
-    "nano-agent": {
-      "command": "uv",
-      "args": ["--directory", "apps/nano_agent_mcp_server", "run", "nano-agent"]
-    }
-  }
-}
+### Supported Platforms
+- ✅ macOS (Intel & Apple Silicon)
+- ✅ Linux (Ubuntu, Debian, CentOS, Arch)
+- ✅ Windows 10/11
+- ✅ WSL2
+
+### Provider Setup
+
+**OpenAI (GPT-5 models)**
+```bash
+export OPENAI_API_KEY=sk-your-key-here
 ```
 
-Now you can follow the [Nano Agent Interaction section below](#nano-agent-interaction) to test out the nano agent.
+**Anthropic (Claude models)**
+```bash
+export ANTHROPIC_API_KEY=your-anthropic-key
+```
 
-## Nano Agent Interaction
+**Ollama (Local models)**
+```bash
+# Install Ollama from ollama.ai
+ollama pull gpt-oss:20b
+# No API key needed!
+```
 
-There are three ways to interact with the nano agent.
-1. Nano Agent **Through the CLI** (`uv run nano-cli run`)
-   - Great for understanding agent capabilities
-2. Nano Agent **Through Claude Code** or any MCP client (`.mcp.json` or equivalent configuration)
-   - Great for delegating work and scaling up compute in the field
-3. Nano Agent **Through the Higher Order Prompt** (HOP) and Lower Order Prompt (LOP) pattern to test and compare models across providers and models.
+## Flexible Configuration
 
-### Through the CLI
+Nano Agent uses a hierarchical configuration system that allows complete customization:
 
-Remember, when running directly your current directory is where ever you run `uv run nano-cli run` from.
+### Configuration File
+
+Create `~/.config/nano-cli/config.yaml`:
+
+```yaml
+# Default settings
+default_provider: ollama
+default_model: llama3.2:latest
+
+providers:
+  # Configure Ollama with any models
+  ollama:
+    api_base: http://localhost:11434/v1
+    allow_unknown_models: true  # Accept ANY model name
+    
+  # Add custom provider endpoints
+  my_provider:
+    api_base: https://my-llm-api.com/v1
+    api_key_env: MY_PROVIDER_KEY
+    allow_unknown_models: true
+    known_models: ["model1", "model2"]  # Optional validation
+    
+  # Configure OpenAI-compatible APIs
+  openrouter:
+    api_base: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    allow_unknown_models: true
+
+# Model aliases for convenience
+model_aliases:
+  llama: llama3.2:latest
+  qwen: qwen2.5-coder:3b
+  gpt5: gpt-5-mini
+```
+
+### Using Custom Configurations
 
 ```bash
-cd apps/nano_agent_mcp_server
+# Use any configured provider
+nano-cli -p "Task" --provider my_provider --model custom-model
 
-# Test tools without API
-uv run nano-cli test-tools
+# Models not in known_models still work if allow_unknown_models: true
+nano-cli -p "Task" --provider ollama --model any-model-name:tag
 
-# Run with different models (provider auto-detected from model name)
-uv run nano-cli run "List all Python files in the current directory"  # gpt-5-mini (default)
-uv run nano-cli run "Create a hello world script in python" --model gpt-5-nano
-uv run nano-cli run "Summarize the README.md" --model gpt-5
-
-# Test Anthropic models (requires ANTHROPIC_API_KEY)
-uv run nano-cli run "Hello" --model claude-3-haiku-20240307 --provider anthropic
-uv run nano-cli run "Hello" --model claude-sonnet-4-20250514 --provider anthropic
-uv run nano-cli run "Hello" --model claude-opus-4-20250514 --provider anthropic
-uv run nano-cli run "Hello" --model claude-opus-4-1-20250805 --provider anthropic
-
-# Test local Ollama models (requires ollama service) (be sure to install the model first with `ollama pull gpt-oss:20b`)
-uv run nano-cli run "List files" --model gpt-oss:20b --provider ollama
-uv run nano-cli run "List files and count the total number of files and directories" --model gpt-oss:120b --provider ollama
-
-# Verbose mode (shows token usage)
-uv run nano-cli run "Create and edit a test file" --verbose
+# Use aliases for convenience
+nano-cli -p "Task" --model llama  # Resolves to llama3.2:latest
 ```
 
-### Through Claude Code
+## API Reference
 
-#### Call the MCP server directly
+### MCP Tools
 
-```prompt
-mcp nano-agent: prompt_nano_agent "Create a hello world script in python" --model gpt-5
-mcp nano-agent: prompt_nano_agent "Summarize the README.md" --model claude-opus-4-1-20250805 --provider anthropic
-mcp nano-agent: prompt_nano_agent "Read the first 10 lines and last 10 lines of the README.md" --verbose
-etc...
+| Tool | Description | Parameters |
+|------|-------------|------------|
+| `prompt_nano_agent` | Full agent with all capabilities | prompt, model, provider, temperature, session_id, permissions |
+| `prompt_nano_agent_readonly` | Safe read-only agent | prompt, model, provider, temperature, session_id |
+| `get_session_info` | Get session details | session_id |
+| `list_sessions` | List all sessions | limit |
+| `clear_old_sessions` | Clean up old sessions | days |
+| `get_available_models` | List available models | - |
+
+### CLI Commands
+
+```bash
+# Primary interface: -p/--prompt flag
+nano-cli -p <prompt>           # Run agent with prompt
+nano-cli -p <prompt> --read-only  # Safe exploration mode
+nano-cli -p <prompt> --max-tool-calls 10  # Limit tool calls
+nano-cli -p <prompt> --unlimited-tool-calls  # No limit on tool calls
+
+# Alternative: use 'run' command (equivalent to -p)
+nano-cli run <prompt>
+
+# Other commands
+nano-cli                        # Start interactive mode (default)
+nano-cli interactive            # Start interactive mode (explicit)
+nano-cli list-models            # List all available models
+nano-cli list-models --provider <name>  # List models for provider
+nano-cli sessions list          # List sessions
+nano-cli sessions show <id>     # Show session details
+nano-cli commands list          # List command templates
+nano-cli skills list            # List available skills
+nano-cli skills show <name>     # Show skill details
+nano-cli test-tools            # Test without API
 ```
 
-#### Call the MCP server through a sub-agent
+## Performance
 
-```prompt
-@agent-nano-agent-gpt-5-mini "Create a hello world script in python"
+### Token Efficiency
+- Smart context management
+- Session-based conversation pruning
+- Automatic summarization for long contexts
 
-@agent-nano-agent-gpt-5 "Summarize the <file name>"
+### Speed Optimization
+- Parallel tool execution where possible
+- Intelligent caching
+- Provider-specific optimizations
 
-@agent-nano-agent-claude-opus-4-1 "<insert agentic prompt here>"
+### Cost Management
+- Real-time token tracking
+- Per-session cost calculation
+- Provider cost comparison
+- Local model support for zero-cost operation
 
-@agent-nano-agent-gpt-oss-20b "<insert agentic prompt here>"
+## Contributing
 
-@agent-nano-agent-gpt-oss-120b "<insert agentic prompt here>"
-
-@agent-nano-agent-claude-sonnet-4 "<insert agentic prompt here>"
-
-@agent-nano-agent-claude-3-haiku "<insert agentic prompt here>"
-```
-
-### Through the Higher Order Prompt (HOP) and Lower Order Prompt (LOP) pattern
-
-In Claude Code call
-
-```
-/perf:hop_evaluate_nano_agents .claude/commands/perf/lop_eval_1__dummy_test.md
-
-/perf:hop_evaluate_nano_agents .claude/commands/perf/lop_eval_2__basic_read_test.md
-
-/perf:hop_evaluate_nano_agents .claude/commands/perf/lop_eval_3__file_operations_test.md
-
-/perf:hop_evaluate_nano_agents .claude/commands/perf/lop_eval_4__code_analysis_test.md
-
-/perf:hop_evaluate_nano_agents .claude/commands/perf/lop_eval_5__complex_engineering_test.md
-```
-
-#### Understanding HOP/LOP: How It Works
-
-The **HOP/LOP pattern** enables systematic parallel evaluation of multiple models:
-
-- **HOP (Higher Order Prompt)**: The orchestrator that reads test files, delegates to agents in parallel, and grades results
-- **LOP (Lower Order Prompt)**: Individual test definitions with prompts, expected outputs, and grading rubrics
-- **Execution Flow**: HOP → reads LOP → calls 9 agents simultaneously → collects results → generates comparison tables
-
-**Example**: When you run `/perf:hop_evaluate_nano_agents lop_eval_3__file_operations_test.md`:
-1. HOP reads the test specification from the LOP file
-2. Extracts the prompt and list of agents to test
-3. Executes all agents in parallel (GPT-5, Claude, Local models)
-4. Each agent runs in isolation via the nano-agent MCP server
-5. Results are graded on Performance, Speed, and Cost
-6. Output shows ranked comparison with surprising results (e.g., Claude-3-haiku often beats expensive models)
-
-This architecture ensures fair comparison by using the same OpenAI Agent SDK for all providers, creating a true apples-to-apples benchmark.
-
-## Features
-
-- 🤖 **Multi-Provider Support**: Seamlessly switch between OpenAI (GPT-5), Anthropic (Claude), and Ollama (local models)
-- 🔧 **File System Operations**: Read, write, edit, and analyze files autonomously
-- 🏗️ **Nested Agent Architecture**: MCP server spawns internal agents for task execution
-- 🎯 **Unified Interface**: All providers use the same OpenAI SDK for consistency
-- 📦 **Experiment Ready**: Decent testing, error handling, and token tracking
-- 🚀 **Easy Integration**: Works with Claude Desktop, or as a CLI
-
-## Nano-Agent Tools
-> Feel free to add/remove/improve tools as you see fit.
-
-Nano-Agent tools are stored in `nano_agent_tools.py`.
-
-Tools are:
-- `read_file` - Read file contents
-- `list_directory` - List directory contents (defaults to current working directory)
-- `write_file` - Create or overwrite files
-- `get_file_info` - Get file metadata (size, dates, type)
-- `edit_file` - Edit files by replacing exact text matches
-
-## Project Structure
-
-```
-nano-agent/
-├── apps/                           # ⚠️ ALL APPLICATION CODE GOES HERE
-│   └── nano_agent_mcp_server/     # Main MCP server application
-│       ├── src/                    # Source code
-│       │   └── nano_agent/         # Main package
-│       │       ├── modules/        # Core modules
-│       │       │   ├── constants.py         # Model/provider constants & defaults
-│       │       │   ├── data_types.py        # Pydantic models & type definitions
-│       │       │   ├── files.py             # File system operations
-│       │       │   ├── nano_agent.py        # Main agent execution logic
-│       │       │   ├── nano_agent_tools.py  # Internal agent tool implementations
-│       │       │   ├── provider_config.py   # Multi-provider configuration
-│       │       │   ├── token_tracking.py    # Token usage & cost tracking
-│       │       │   └── typing_fix.py        # Type compatibility fixes
-│       │       ├── __main__.py     # MCP server entry point
-│       │       └── cli.py          # CLI interface (nano-cli)
-│       ├── tests/                  # Test suite
-│       │   ├── nano_agent/         # Unit tests
-│       │   └── isolated/           # Provider integration tests
-│       ├── scripts/                # Installation & utility scripts
-│       ├── pyproject.toml          # Project configuration & dependencies
-│       ├── uv.lock                 # Locked dependency versions
-│       └── .env.sample             # Environment variables template
-├── .claude/                        # Claude Code configuration
-│   ├── agents/                     # Sub-agent configurations (9 models)
-│   │   ├── nano-agent-gpt-5-nano.md         # OpenAI GPT-5 Nano
-│   │   ├── nano-agent-gpt-5-mini.md         # OpenAI GPT-5 Mini (default)
-│   │   ├── nano-agent-gpt-5.md              # OpenAI GPT-5
-│   │   ├── nano-agent-claude-opus-4-1.md    # Claude Opus 4.1
-│   │   ├── nano-agent-claude-opus-4.md      # Claude Opus 4
-│   │   ├── nano-agent-claude-sonnet-4.md    # Claude Sonnet 4
-│   │   ├── nano-agent-claude-3-haiku.md     # Claude 3 Haiku
-│   │   ├── nano-agent-gpt-oss-20b.md        # Ollama 20B model
-│   │   ├── nano-agent-gpt-oss-120b.md       # Ollama 120B model
-│   │   └── hello-world.md                   # Simple greeting agent
-│   ├── commands/                   # Claude Code commands
-│   │   ├── perf/                   # Performance evaluation commands
-│   │   │   ├── hop_evaluate_nano_agents.md  # Higher Order Prompt orchestrator
-│   │   │   ├── lop_eval_1__dummy_test.md    # Simple Q&A test
-│   │   │   ├── lop_eval_2__basic_read_test.md   # File reading test
-│   │   │   ├── lop_eval_3__file_operations_test.md  # Complex I/O test
-│   │   │   ├── lop_eval_4__code_analysis_test.md    # Code understanding
-│   │   │   └── lop_eval_5__complex_engineering_test.md  # Full project test
-│   │   ├── convert_paths_absolute.md   # Convert to absolute paths
-│   │   ├── convert_paths_relative.md   # Convert to relative paths
-│   │   ├── create_worktree.md          # Git worktree management
-│   │   ├── plan.md                     # Planning template
-│   │   ├── prime.md                    # Codebase understanding
-│   │   └── build.md                    # Build commands
-│   ├── hooks/                      # Development hooks
-│   ├── settings.json               # Portable settings (relative paths)
-│   └── settings.local.json         # Local settings (absolute paths)
-├── eval_results_1_dummy_test.md    # Q&A test benchmark results
-├── eval_results_2_basic_read_test.md   # File reading benchmark results
-├── eval_results_3_file_operations_test.md  # I/O benchmark results
-├── eval_results_4_code_analysis_test.md    # Code analysis benchmark results
-├── eval_results_5_complex_engineering_test.md  # Project creation benchmark results
-├── images/                         # Documentation images
-│   └── nano-agent.png             # Project logo/diagram
-├── app_docs/                       # Application-specific documentation
-├── ai_docs/                        # AI/LLM documentation & guides
-│   ├── python_uv_mcp_server_cookbook.md    # MCP server development guide
-│   ├── openai_agent_sdk_*.md      # OpenAI SDK documentation
-│   ├── anthropic_openai_compat.md # Anthropic compatibility guide
-│   ├── ollama_openai_compat.md    # Ollama compatibility guide
-│   └── new_openai_gpt_models.md   # GPT-5 model specifications
-└── specs/                          # Technical specifications
-```
-
-## Development Guidelines
-
-### Prerequisites
-- Python 3.12+ (required for proper typing support)
-- [uv](https://github.com/astral-sh/uv) package manager
-- OpenAI API key (for GPT-5 model tests)
+We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ### Development Setup
+```bash
+git clone https://github.com/meirm/nano-agent
+cd nano-agent/apps/nano_agent_mcp_server
+uv sync --extra test
+```
 
+## Roadmap
+
+### Coming Soon
+- [ ] Streaming responses for real-time feedback
+- [ ] Batch operations for multiple prompts
+- [ ] Resource quotas and rate limiting
+- [ ] Custom system prompts
+- [ ] Webhook notifications
+- [ ] Web UI for session management
+
+### Under Consideration
+- [ ] Vector database integration
+- [ ] Multi-file context windows
+- [ ] Agent collaboration protocols
+- [ ] Visual Studio Code extension
+- [ ] GitHub Copilot integration
+
+## Documentation 📚
+
+### Comprehensive Guides
+- **[MCP Usage Guide](apps/nano_agent_mcp_server/MCP_USAGE_GUIDE.md)** - Claude Desktop integration
+- **[CLI Usage Guide](apps/nano_agent_mcp_server/NANO_CLI_USAGE.md)** - Complete CLI reference
+- **[Configuration Guide](apps/nano_agent_mcp_server/CONFIG.md)** - Setup and customization
+- **[Hook Documentation](apps/nano_agent_mcp_server/HOOKS.md)** - Automation and customization
+- **[Commands Guide](apps/nano_agent_mcp_server/COMMANDS.md)** - Custom commands and agents
+- **[Migration Guide](apps/nano_agent_mcp_server/docs/MIGRATION_GUIDE.md)** - Upgrading from older versions
+
+### Additional Resources
+- **[HOP-LOP Pattern](HOP-LOP-GUIDE.md)** - Task delegation architecture
+- **[Agent-OS Framework](.agent-os/)** - Product specs and standards
+- **[Examples](examples/)** - Sample configurations and use cases
+  - **[Agents](examples/agents/)** - Example agent configurations
+  - **[Commands](examples/commands/)** - Example command templates
+  - **[Skills](examples/skills/)** - Example skills with documentation
+
+## Testing Infrastructure 🧪
+
+### Comprehensive Test Coverage
+- **Config system tests** - Configuration loading and validation
+- **Provider tests** - All providers (OpenAI, Anthropic, Ollama, LMStudio)
+- **Tool tests** - File operations, search, bash commands
+- **Hook system tests** - Pre/post execution hooks
+- **MCP integration tests** - Claude Desktop compatibility
+- **Permission tests** - Security and access control
+- **Output format tests** - Rich, JSON, markdown rendering
+
+### Run Tests
 ```bash
 cd apps/nano_agent_mcp_server
-uv sync --extra test  # Include test dependencies
+uv run pytest tests/ -v              # Run all tests
+uv run pytest tests/ -k "provider"   # Run provider tests
+uv run pytest tests/ -k "config"     # Run config tests
 ```
 
-### Claude Code Hook Configuration
+## Support
 
-If you're using Claude Code to work on this codebase, the project includes hooks for enhanced development experience. The hooks use relative paths by default for portability.
+- **Documentation**: See comprehensive guides above
+- **Issues**: [GitHub Issues](https://github.com/meirm/nano-agent/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/meirm/nano-agent/discussions)
+- **Examples**: [/examples](examples/) directory
 
-**To activate hooks with absolute paths for your local environment:**
-Convert relative paths to absolute paths in .claude/settings.local.json
-Run this command in Claude Code:
-This updates all hook paths to use your machine's absolute paths
-A backup is automatically created at .claude/settings.json.backup
+## Attribution
 
-`/convert_paths_absolute.md`
-
-**Note:** The hooks are optional but provide useful features like:
-- Pre/post tool use notifications
-- Session tracking
-- Event logging for debugging
-
-For production use, see [Installation](#installation) section above.
-
-#### UV Dependency Management
-
-When working with UV and optional dependencies:
-- `uv sync` - Installs only the main dependencies (mcp, typer, rich)
-- `uv sync --extra test` - Installs main + test dependencies (includes pytest, openai, etc.)
-- `uv sync --all-extras` - Installs main + all optional dependency groups
-- `uv pip list` - Shows all installed packages in the virtual environment
-
-**Important:** Always use `--extra test` when you need to run tests, as `uv sync` alone will remove test dependencies.
-
-### Configuration
-
-1. Copy the environment template:
-```bash
-cp .env.sample .env
-```
-
-2. Add your OpenAI API key:
-```bash
-echo "OPENAI_API_KEY=sk-your-key-here" > .env
-```
-
-### Running the Server
-
-```bash
-cd apps/nano_agent_mcp_server
-uv run nano-agent --help
-```
-
-The server communicates via stdin/stdout using the MCP protocol.
-
-## Nano Agent Architecture
-
-### Nested Agent Hierarchy
-
-**Key Concept:** This is a nested agent system with two distinct agent layers.
-
-```text
-┌─────────────────────────────────────────────────────────────┐
-│ OUTER AGENT (e.g., Claude Code, any MCP client)            │
-│   • Communicates via MCP protocol                          │
-│   • Sees ONE tool: prompt_nano_agent                       │
-│   • Sends natural language prompts to nano-agent           │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            │ MCP Protocol
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ NANO-AGENT MCP SERVER (apps/nano_agent_mcp_server)         │
-│   • Exposes SINGLE MCP tool: prompt_nano_agent             │
-│   • Receives prompts from outer agent                      │
-│   • Spawns internal OpenAI agent to handle request         │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            │ Creates & Manages
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ INNER AGENT (OpenAI GPT with function calling)             │
-│   • Created fresh for each prompt_nano_agent call          │
-│   • Has its OWN tools (not visible to outer agent):        │
-│     - read_file: Read file contents                        │
-│     - list_directory: List directory contents              │
-│     - write_file: Create/overwrite files                   │
-│     - get_file_info: Get file metadata                     │
-│   • Runs autonomous loop (max 20 turns)                    │
-│   • Returns final result to MCP server → outer agent       │
-└─────────────────────────────────────────────────────────────┘
-```
-
-## Validation & Testing
-
-### Unit Tests (Real API Calls)
-```bash
-# Run all integration tests
-uv run pytest tests/ -v
-
-# Test specific functionality
-uv run pytest tests/nano_agent/modules/test_nano_agent.py::TestExecuteNanoAgent -v
-
-# Quick validation
-uv run pytest -k "test_execute_nano_agent_success" -v
-```
-
-### CLI Validation
-```bash
-# Validate tools work (no API needed)
-uv run nano-cli test-tools
-
-# Quick agent test
-export OPENAI_API_KEY=sk-your-key
-uv run nano-cli run "What is 2+2?"  # Uses DEFAULT_MODEL
-```
-
-## Multi-Provider Support
-
-The nano agent supports multiple LLM providers through a unified interface using the OpenAI SDK. All providers are accessed through OpenAI-compatible endpoints, providing a consistent API.
-
-### Available Providers & Models
-> Feel free to add/remove providers and models as you see fit.
-
-#### OpenAI (Default)
-- **Models**: `gpt-5`, `gpt-5-mini` (default), `gpt-5-nano`, `gpt-4o`
-- **Requirements**: `OPENAI_API_KEY` environment variable
-- **Special Features**: 
-  - GPT-5 models use `max_completion_tokens` instead of `max_tokens`
-  - GPT-5 models only support temperature=1
-  - Extended context windows (400K tokens)
-
-#### Anthropic
-- **Models**: `claude-opus-4-1-20250805`, `claude-opus-4-20250514`, `claude-sonnet-4-20250514`, `claude-3-haiku-20240307`
-- **Requirements**: `ANTHROPIC_API_KEY` environment variable
-- **Implementation**: Uses Anthropic's OpenAI-compatible endpoint
-- **Base URL**: `https://api.anthropic.com/v1/`
-
-#### Ollama (Local Models)
-- **Models**: `gpt-oss:20b`, `gpt-oss:120b`, or any model you've pulled locally
-- **Requirements**: Ollama service running locally
-- **Implementation**: Uses Ollama's OpenAI-compatible API
-- **Base URL**: `http://localhost:11434/v1`
-
-### Using Different Providers
-
-#### CLI Usage
-```bash
-# OpenAI (default)
-uv run nano-cli run "Create a hello world script"
-
-# Use specific OpenAI model
-uv run nano-cli run "Analyze this code" --model gpt-5 --provider openai
-
-# Anthropic
-uv run nano-cli run "Write a test file" --model claude-3-haiku-20240307 --provider anthropic
-
-# Ollama (local)
-uv run nano-cli run "List files" --model gpt-oss:20b --provider ollama
-```
-
-## Multi-Model Evaluation System
-
-The nano-agent includes a sophisticated multi-layer evaluation system for comparing LLM performance across different providers and models. This creates a level playing field for benchmarking by using the same execution environment (OpenAI Agent SDK) regardless of the underlying provider.
-
-> "Don't trust any individual benchmark. You need to crack open the hood of all these models and say, where is the true value?" - Engineering is all about trade-offs.
-
-### 🎯 The Bread and Butter: HOP/LOP Pattern
-
-The evaluation system's core innovation is the **HOP/LOP (Higher Order Prompt / Lower Order Prompt)** pattern, which creates a hierarchical orchestration system for parallel model testing:
-
-```text
-┌─────────────────────────────────────────────────────────────┐
-│ 1. HIGHER ORDER PROMPT (HOP)                                │
-│   File: .claude/commands/perf/hop_evaluate_nano_agents.md  │
-│   • Orchestrates entire evaluation process                  │
-│   • Accepts test case files as $ARGUMENTS                   │
-│   • Formats and grades results                              │
-│   • Generates performance comparison tables                 │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            │ Reads & Executes
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 2. LOWER ORDER PROMPT (LOP)                                 │
-│   Files: .claude/commands/perf/lop_eval_*.md               │
-│   • Defines test cases (prompts to evaluate)               │
-│   • Lists agents to test (@agent-nano-agent-*)             │
-│   • Specifies expected outputs                             │
-│   • Provides grading rubrics                               │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            │ @agent References
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 3. CLAUDE CODE SUB-AGENTS                                   │
-│   Files: .claude/agents/nano-agent-*.md                    │
-│   • Individual agent configurations                        │
-│   • Each specifies model + provider combination            │
-│   • Color-coded by model family:                          │
-│     - green: GPT-5 series (nano, mini, standard)          │
-│     - blue: GPT-OSS series (20b, 120b)                    │
-│     - purple: Claude 4 Opus models                        │
-│     - orange: Claude 4 Sonnet & Claude 3 Haiku            │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            │ Calls MCP Server
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 4. NANO-AGENT MCP SERVER                                    │
-│   Function: prompt_nano_agent(prompt, model, provider)     │
-│   • Creates isolated agent instance per request            │
-│   • Uses OpenAI Agent SDK for ALL providers               │
-│   • Ensures consistent execution environment               │
-│   • Returns structured results with metrics                │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Why This Architecture?
-
-1. **Fair Comparison**: All models use the same OpenAI Agent SDK, eliminating implementation differences
-2. **Parallel Execution**: Agents run simultaneously, reducing temporal variations
-3. **Structured Metrics**: Consistent tracking of time, tokens, and costs across all providers
-4. **Extensibility**: Easy to add new models, providers, or test cases
-5. **Visual Hierarchy**: Color-coded agents make results easy to scan in Claude Code
-6. **Reproducibility**: Same prompts and execution environment ensure consistent benchmarks
+Nano Agent was originally created by [@disler](https://github.com/disler) as [nano-agent](https://github.com/disler/nano-agent). This enhanced version builds upon that foundation with production features, security enhancements, and multi-provider support.
 
 ## License
 
-MIT
+MIT License - See [LICENSE](LICENSE) for details.
 
-## Master AI Coding
-> And prepare for Agentic Engineering
+---
 
-Learn to code with AI with foundational [Principles of AI Coding](https://agenticengineer.com/principled-ai-coding?y=nanoagent)
+**Ready to supercharge your AI development?** Install Nano Agent in 5 minutes and experience the power of autonomous AI agents with enterprise-grade security and multi-provider flexibility.
 
-Follow the [IndyDevDan youtube channel](https://www.youtube.com/@indydevdan) for more AI coding tips and tricks.
+```bash
+# Get started now!
+curl -fsSL https://raw.githubusercontent.com/meirm/nano-agent/main/apps/nano_agent_mcp_server/install.sh | bash
+```
