@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 import json
 import asyncio
+import threading
 
 # OpenAI Agent SDK imports (required)
 from agents import Agent, Runner, RunConfig, ModelSettings
@@ -30,16 +31,15 @@ from .token_tracking import TokenTracker, format_token_count, format_cost
 from .data_types import (
     PromptNanoAgentRequest,
     PromptNanoAgentResponse,
+    LaunchAgentRequest,
     AgentConfig,
-    AgentExecution
+    AgentExecution,
 )
 
 from .constants import (
     DEFAULT_MODEL,
     DEFAULT_PROVIDER,
     MAX_AGENT_TURNS,
-    DEFAULT_TEMPERATURE,
-    MAX_TOKENS,
     AVAILABLE_TOOLS,
     AVAILABLE_MODELS,
     NANO_AGENT_SYSTEM_PROMPT,
@@ -47,18 +47,147 @@ from .constants import (
     ERROR_PROVIDER_NOT_SUPPORTED,
     SUCCESS_AGENT_COMPLETE,
     VERSION,
-    PROVIDER_REQUIREMENTS
+    PROVIDER_REQUIREMENTS,
+    LMSTUDIO_BASE_URL
 )
 
 # Import tools from nano_agent_tools
-from .nano_agent_tools import get_nano_agent_tools
+from .nano_agent_tools import get_nano_agent_tools, set_workspace, _cleanup_background_processes
+
+# Import agent identity utilities
+from .agent_identity import read_agent_instructions, build_layered_prompt
 
 # Import provider configuration
-from .provider_config import ProviderConfig
+from .provider_config import ProviderConfig, check_all_providers_async
 
 # Initialize logger and rich console
 logger = logging.getLogger(__name__)
 console = Console()
+
+_patch_lock = threading.Lock()
+_patch_applied = False
+
+
+def _patch_tool_resilience():
+    """Pre-filter monkey-patch: handle unknown tool calls gracefully.
+
+    Instead of letting the SDK crash with ModelBehaviorError when a model
+    calls an unknown tool (turn_resolution.py:1473), this patch:
+    1. Scans response.output for unknown ResponseFunctionToolCall items
+    2. Removes them from the response
+    3. Calls the original function with only valid items
+    4. Appends synthetic ToolCallItem + ToolCallOutputItem for each unknown call
+
+    This preserves valid tool execution while letting the model self-correct.
+    Pattern: SDK's own approvals.py:22-39 (append_approval_error_output).
+    SDK Issue: https://github.com/openai/openai-agents-python/issues/325
+    """
+    global _patch_applied
+    with _patch_lock:
+        if _patch_applied:
+            return
+
+        from agents.run_internal import turn_resolution as _tr
+        from agents.tool import FunctionTool
+        from agents.items import (
+            ModelResponse as _ModelResponse,
+            ToolCallItem,
+            ToolCallOutputItem,
+            ItemHelpers,
+        )
+        from openai.types.responses import ResponseFunctionToolCall
+
+        _original = _tr.process_model_response
+
+        # Also check the function attribute (belt-and-suspenders)
+        if getattr(_original, '_resilience_patched', False):
+            _patch_applied = True
+            return
+
+        def _resilient_process_model_response(
+            *, agent, all_tools, response, output_schema, handoffs
+        ):
+            # Fast path: empty or None output — let original handle
+            if not response.output:
+                return _original(
+                    agent=agent, all_tools=all_tools, response=response,
+                    output_schema=output_schema, handoffs=handoffs,
+                )
+
+            # Build lookup maps (same logic as original function)
+            function_map = {t.name: t for t in all_tools if isinstance(t, FunctionTool)}
+            handoff_map = {h.tool_name: h for h in handoffs}
+
+            # Scan for unknown function tool calls
+            unknown_calls = []
+            clean_output = []
+            for item in response.output:
+                if isinstance(item, ResponseFunctionToolCall):
+                    name = item.name
+                    if (name not in function_map
+                        and name not in handoff_map
+                        and not (output_schema is not None
+                                 and name == "json_tool_call")):
+                        unknown_calls.append(item)
+                        continue
+                clean_output.append(item)
+
+            if not unknown_calls:
+                # Fast path: no unknown tools, zero overhead
+                return _original(
+                    agent=agent, all_tools=all_tools, response=response,
+                    output_schema=output_schema, handoffs=handoffs,
+                )
+
+            # Build modified response with unknown calls removed
+            modified_response = _ModelResponse(
+                output=clean_output,
+                usage=response.usage,
+                response_id=response.response_id,
+            )
+
+            # Process valid items normally
+            result = _original(
+                agent=agent, all_tools=all_tools, response=modified_response,
+                output_schema=output_schema, handoffs=handoffs,
+            )
+
+            # Append synthetic error items for each unknown call
+            available_names = sorted(t.name for t in all_tools if hasattr(t, 'name'))
+            error_msg = (
+                f"Tool not found. Available tools: {', '.join(available_names)}. "
+                f"Please use one of these tools instead."
+            )
+
+            for call in unknown_calls:
+                # ToolCallItem so the call appears in conversation history
+                result.new_items.append(
+                    ToolCallItem(raw_item=call, agent=agent)
+                )
+                # ToolCallOutputItem with error (pattern from approvals.py:33-38)
+                result.new_items.append(
+                    ToolCallOutputItem(
+                        output=error_msg,
+                        raw_item=ItemHelpers.tool_call_output_item(call, error_msg),
+                        agent=agent,
+                    )
+                )
+                result.tools_used.append(call.name)
+
+                logger.warning(
+                    "Tool hallucination recovered: '%s'. Sent available tools list.",
+                    call.name,
+                )
+
+            return result
+
+        _resilient_process_model_response._resilience_patched = True
+        _tr.process_model_response = _resilient_process_model_response
+        _patch_applied = True
+
+
+# Apply tool resilience patch at import time
+_patch_tool_resilience()
 
 
 class RichLoggingHooks(RunHooksBase):
@@ -186,11 +315,12 @@ class RichLoggingHooks(RunHooksBase):
         # Try to get the captured arguments from our tools module
         tool_args = {}
         try:
-            from .nano_agent_tools import _last_tool_args
-            if tool_name in _last_tool_args:
-                tool_args = _last_tool_args[tool_name]
+            from .nano_agent_tools import _last_tool_args_var
+            last = _last_tool_args_var.get()
+            if last is not None and tool_name in last:
+                tool_args = last[tool_name]
                 # Clear after use to avoid showing stale args
-                del _last_tool_args[tool_name]
+                del last[tool_name]
         except:
             pass
         
@@ -287,29 +417,32 @@ class RichLoggingHooks(RunHooksBase):
             ))
 
 
-async def _execute_nano_agent_async(request: PromptNanoAgentRequest, enable_rich_logging: bool = True) -> PromptNanoAgentResponse:
+async def _execute_nano_agent_async(request: PromptNanoAgentRequest, enable_rich_logging: bool = True, instructions_override: str | None = None) -> PromptNanoAgentResponse:
     """
     Execute the nano agent using OpenAI Agent SDK (async version).
-    
+
     This method uses the OpenAI Agent SDK for a robust agent experience
     with better tool handling and conversation management.
-    
+
     Args:
         request: The validated request containing prompt and configuration
         enable_rich_logging: Whether to enable rich console logging for tool calls
-        
+        instructions_override: Optional custom instructions to use instead of the default
+            NANO_AGENT_SYSTEM_PROMPT. When set, this string replaces the base prompt.
+            Used by launch_agent() to inject layered agent identity instructions.
+
     Returns:
         Response with execution results or error information
     """
     start_time = time.time()
-    
+
     try:
         logger.info(f"Executing nano agent with Agent SDK: {request.agentic_prompt[:100]}...")
         logger.debug(f"Model: {request.model}, Provider: {request.provider}")
-        
-        # Validate provider and model combination
-        is_valid, error_msg = ProviderConfig.validate_provider_setup(
-            request.provider, 
+
+        # Validate provider and model combination (async to avoid blocking event loop)
+        is_valid, error_msg = await ProviderConfig.validate_provider_setup_async(
+            request.provider,
             request.model,
             AVAILABLE_MODELS,
             PROVIDER_REQUIREMENTS
@@ -320,30 +453,54 @@ async def _execute_nano_agent_async(request: PromptNanoAgentRequest, enable_rich
                 error=error_msg,
                 execution_time_seconds=time.time() - start_time
             )
-        
+
+        # Pre-flight: check tool support
+        tools_ok, tools_err = ProviderConfig.validate_tool_support(request.model)
+        if not tools_ok:
+            return PromptNanoAgentResponse(
+                success=False,
+                error=tools_err,
+                execution_time_seconds=time.time() - start_time
+            )
+
+        # Pre-load model for LM Studio (manual load = no TTL, exempt from auto-eviction)
+        if request.provider == "lmstudio":
+            preload_ok, preload_err = await ProviderConfig.preload_lmstudio_model_async(
+                request.model, LMSTUDIO_BASE_URL
+            )
+            if not preload_ok:
+                return PromptNanoAgentResponse(
+                    success=False,
+                    error=preload_err,
+                    execution_time_seconds=time.time() - start_time
+                )
+
         # Setup provider-specific configurations
         ProviderConfig.setup_provider(request.provider)
-        
+
+        # Set workspace directory for agent tools
+        workspace_path = set_workspace(request.workspace)
+        logger.info(f"Agent workspace: {workspace_path}")
+
         # Get tools for the agent
         tools = get_nano_agent_tools()
-        
-        # Configure model settings based on model capabilities
-        base_settings = {
-            "temperature": DEFAULT_TEMPERATURE,
-            "max_tokens": MAX_TOKENS
-        }
-        
-        # Get filtered settings for the specific model
+
+        # Configure model settings from per-model capabilities registry
         model_settings = ProviderConfig.get_model_settings(
             model=request.model,
             provider=request.provider,
-            base_settings=base_settings
         )
-        
+
+        # Build instructions with workspace context
+        if instructions_override:
+            instructions = instructions_override + f"\n\nWorkspace directory: {workspace_path}\n"
+        else:
+            instructions = NANO_AGENT_SYSTEM_PROMPT + f"\n\nWorkspace directory: {workspace_path}\n"
+
         # Create agent using the provider configuration
         agent = ProviderConfig.create_agent(
             name="NanoAgent",
-            instructions=NANO_AGENT_SYSTEM_PROMPT,
+            instructions=instructions,
             tools=tools,
             model=request.model,
             provider=request.provider,
@@ -354,53 +511,59 @@ async def _execute_nano_agent_async(request: PromptNanoAgentRequest, enable_rich
         token_tracker = TokenTracker(model=request.model, provider=request.provider) if enable_rich_logging else None
         hooks = RichLoggingHooks(token_tracker=token_tracker) if enable_rich_logging else None
         
-        # Run the agent asynchronously
-        result = await Runner.run(
-            agent,
-            request.agentic_prompt,
-            max_turns=MAX_AGENT_TURNS,
-            run_config=RunConfig(
-                workflow_name="nano_agent_task",
-                trace_metadata={
-                    "model": request.model,
-                    "provider": request.provider,
-                    "timestamp": datetime.now().isoformat(),
-                }
-            ),
-            hooks=hooks
-        )
-        
-        execution_time = time.time() - start_time
-        
-        # Extract the final output
-        final_output = result.final_output if hasattr(result, 'final_output') else str(result)
-        
-        # Check if result has usage information
-        if hasattr(result, 'usage') and token_tracker:
-            token_tracker.add_usage(
-                input_tokens=result.usage.get('prompt_tokens', 0),
-                output_tokens=result.usage.get('completion_tokens', 0)
+        try:
+            # Run the agent asynchronously
+            result = await Runner.run(
+                agent,
+                request.agentic_prompt,
+                max_turns=MAX_AGENT_TURNS,
+                run_config=RunConfig(
+                    workflow_name="nano_agent_task",
+                    trace_metadata={
+                        "model": request.model,
+                        "provider": request.provider,
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                ),
+                hooks=hooks
             )
-        
-        # Prepare metadata
-        metadata = {
-            "model": request.model,
-            "provider": request.provider,
-            "turns": len(result.messages) if hasattr(result, 'messages') else 0,
-        }
-        
-        # Add token usage if available
-        if token_tracker:
-            metadata["token_usage"] = token_tracker.get_summary()
-        
-        logger.info(f"Agent completed successfully in {execution_time:.2f}s")
-        
-        return PromptNanoAgentResponse(
-            success=True,
-            result=final_output,
-            metadata=metadata,
-            execution_time_seconds=execution_time
-        )
+
+            execution_time = time.time() - start_time
+
+            # Extract the final output
+            final_output = result.final_output if hasattr(result, 'final_output') else str(result)
+
+            # Check if result has usage information
+            if hasattr(result, 'usage') and token_tracker:
+                token_tracker.add_usage(
+                    input_tokens=result.usage.get('prompt_tokens', 0),
+                    output_tokens=result.usage.get('completion_tokens', 0)
+                )
+
+            # Prepare metadata
+            metadata = {
+                "model": request.model,
+                "provider": request.provider,
+                "turns": len(result.messages) if hasattr(result, 'messages') else 0,
+            }
+
+            # Add token usage if available
+            if token_tracker:
+                metadata["token_usage"] = token_tracker.get_summary()
+
+            logger.info(f"Agent completed successfully in {execution_time:.2f}s")
+
+            return PromptNanoAgentResponse(
+                success=True,
+                result=final_output,
+                metadata=metadata,
+                execution_time_seconds=execution_time
+            )
+        finally:
+            try:
+                await asyncio.shield(_cleanup_background_processes())
+            except (asyncio.CancelledError, Exception):
+                logger.warning("Background process cleanup interrupted", exc_info=True)
         
     except Exception as e:
         import traceback
@@ -420,7 +583,7 @@ async def _execute_nano_agent_async(request: PromptNanoAgentRequest, enable_rich
         )
 
 
-def _execute_nano_agent(request: PromptNanoAgentRequest, enable_rich_logging: bool = True) -> PromptNanoAgentResponse:
+def _execute_nano_agent(request: PromptNanoAgentRequest, enable_rich_logging: bool = True, instructions_override: str | None = None) -> PromptNanoAgentResponse:
     """
     Execute the nano agent using OpenAI Agent SDK.
     
@@ -430,6 +593,9 @@ def _execute_nano_agent(request: PromptNanoAgentRequest, enable_rich_logging: bo
     Args:
         request: The validated request containing prompt and configuration
         enable_rich_logging: Whether to enable rich console logging for tool calls
+        instructions_override: Optional custom instructions to use instead of the default
+            NANO_AGENT_SYSTEM_PROMPT. When set, this string replaces the base prompt.
+            Used by launch_agent() to inject layered agent identity instructions.
         
     Returns:
         Response with execution results or error information
@@ -453,27 +619,51 @@ def _execute_nano_agent(request: PromptNanoAgentRequest, enable_rich_logging: bo
                 error=error_msg,
                 execution_time_seconds=time.time() - start_time
             )
-        
+
+        # Pre-flight: check tool support
+        tools_ok, tools_err = ProviderConfig.validate_tool_support(request.model)
+        if not tools_ok:
+            return PromptNanoAgentResponse(
+                success=False,
+                error=tools_err,
+                execution_time_seconds=time.time() - start_time
+            )
+
+        # Pre-load model for LM Studio (manual load = no TTL, exempt from auto-eviction)
+        if request.provider == "lmstudio":
+            preload_ok, preload_err = ProviderConfig.preload_lmstudio_model(
+                request.model, LMSTUDIO_BASE_URL
+            )
+            if not preload_ok:
+                return PromptNanoAgentResponse(
+                    success=False,
+                    error=preload_err,
+                    execution_time_seconds=time.time() - start_time
+                )
+
         # Setup provider-specific configurations
         ProviderConfig.setup_provider(request.provider)
-        
-        # Configure model settings based on model capabilities
-        base_settings = {
-            "temperature": DEFAULT_TEMPERATURE,
-            "max_tokens": MAX_TOKENS
-        }
-        
-        # Get filtered settings for the specific model
+
+        # Set workspace directory for agent tools
+        workspace_path = set_workspace(request.workspace)
+        logger.info(f"Agent workspace: {workspace_path}")
+
+        # Configure model settings from per-model capabilities registry
         model_settings = ProviderConfig.get_model_settings(
             model=request.model,
             provider=request.provider,
-            base_settings=base_settings
         )
-        
+
+        # Build instructions with workspace context
+        if instructions_override:
+            instructions = instructions_override + f"\n\nWorkspace directory: {workspace_path}\n"
+        else:
+            instructions = NANO_AGENT_SYSTEM_PROMPT + f"\n\nWorkspace directory: {workspace_path}\n"
+
         # Create agent with provider-specific configuration
         agent = ProviderConfig.create_agent(
             name="NanoAgent",
-            instructions=NANO_AGENT_SYSTEM_PROMPT,
+            instructions=instructions,
             tools=get_nano_agent_tools(),
             model=request.model,
             provider=request.provider,
@@ -562,37 +752,40 @@ async def prompt_nano_agent(
     agentic_prompt: str,
     model: str = DEFAULT_MODEL,
     provider: str = DEFAULT_PROVIDER,
+    workspace: str = "",
     ctx: Any = None  # Context will be injected by FastMCP when registered
 ) -> Dict[str, Any]:
     """
-    Execute an autonomous agent with a natural language prompt.
-    
-    This tool creates an AI agent that can perform complex, multi-step tasks
-    autonomously based on your natural language description. The agent has
-    access to file system tools and can read existing files, create new files,
-    and perform various data processing and code generation tasks.
-    
-    This implementation uses the OpenAI Agent SDK for robust tool handling
-    and conversation management.
-    
+    Execute an autonomous coding agent with a natural language prompt.
+
+    The agent can read/write/edit files AND execute shell commands in the
+    workspace directory. It plans, implements, and verifies its work.
+
     Args:
         agentic_prompt: Natural language description of the work to be done.
                        Be specific and detailed for best results.
                        Examples:
-                       - "Read all Python files in src/ and create a summary document"
-                       - "Generate unit tests for the data_processing module"
-                       - "Create a REST API with CRUD operations for a todo list"
-        
+                       - "Create a FastAPI app with CRUD endpoints for users"
+                       - "Read server.py and add a /health endpoint"
+                       - "Run npm install && npm test in the project"
+
         model: The LLM model to use for the agent. Options vary by provider:
                OpenAI: gpt-5-mini (default), gpt-5-nano, gpt-5, gpt-4o
-               Anthropic: claude-opus-4-1-20250805, claude-sonnet-4-20250514, etc.
-               Ollama: gpt-oss:20b, gpt-oss:120b (local models)
-        
+               Ollama: gpt-oss:20b, gpt-oss:120b, qwen3-coder:30b
+               Z.ai: glm-4.7, glm-4.5-air
+               Qwen: coder-model
+
         provider: The LLM provider. Options:
                  - "openai" (default): OpenAI's GPT models
-                 - "anthropic": Anthropic's Claude models via LiteLLM
                  - "ollama": Local models via Ollama
-        
+                 - "zai": Z.ai cloud models via LiteLLM
+                 - "anthropic": Anthropic's Claude models
+                 - "lmstudio": LM Studio local models
+                 - "qwen": Qwen Cloud models via OAuth
+
+        workspace: Working directory for the agent. Shell commands execute here
+                  and relative file paths resolve from here. Defaults to cwd.
+
         ctx: MCP context (automatically injected)
     
     Returns:
@@ -624,7 +817,8 @@ async def prompt_nano_agent(
         request = PromptNanoAgentRequest(
             agentic_prompt=agentic_prompt,
             model=model,
-            provider=provider
+            provider=provider,
+            workspace=workspace or None,
         )
         
         if ctx:
@@ -657,6 +851,199 @@ async def prompt_nano_agent(
             metadata={"error_type": type(e).__name__}
         )
         return error_response.model_dump()
+
+
+async def launch_agent(
+    agentic_prompt: str,
+    agent_path: str,
+    workspace: str = "",
+    model: str = DEFAULT_MODEL,
+    provider: str = DEFAULT_PROVIDER,
+    ctx: Any = None
+) -> Dict[str, Any]:
+    """
+    Launch an agent with a specific identity to work on a project.
+
+    Reads the agent's identity from agent_path/AGENT.md and optionally loads
+    project-specific rules from workspace/AGENT.md. The agent executes with
+    a layered system prompt: Base Instructions + Agent Instructions + Project Instructions.
+
+    Args:
+        agentic_prompt: Natural language description of the work to be done.
+
+        agent_path: Path to directory containing the agent's AGENT.md identity file.
+                   This file defines WHO the agent is (role, expertise, behavior).
+                   Example: "/Users/me/Ai_Teams/backend-expert"
+
+        workspace: Working directory for the agent. Shell commands execute here
+                  and relative file paths resolve from here. Defaults to cwd.
+                  If workspace/AGENT.md exists, it's loaded as Project Instructions.
+
+        model: The LLM model to use for the agent.
+
+        provider: The LLM provider.
+
+        ctx: MCP context (automatically injected)
+
+    Returns:
+        Dictionary containing success, result, error, metadata, execution_time_seconds
+
+    Examples:
+        >>> await launch_agent(
+        ...     "Build the REST API",
+        ...     agent_path="/teams/backend-expert",
+        ...     workspace="/projects/my-api",
+        ...     model="glm-4.7",
+        ...     provider="zai"
+        ... )
+        {"success": True, "result": "Built FastAPI application..."}
+    """
+    try:
+        # Report progress if context is available
+        if ctx:
+            await ctx.report_progress(0.1, 1.0, "Loading agent identity...")
+
+        # Validate request
+        request = LaunchAgentRequest(
+            agentic_prompt=agentic_prompt,
+            agent_path=agent_path,
+            model=model,
+            provider=provider,
+            workspace=workspace or None,
+        )
+
+        # Read agent identity from AGENT.md
+        agent_instructions = read_agent_instructions(request.agent_path)
+
+        if ctx:
+            await ctx.report_progress(0.2, 1.0, "Building agent instructions...")
+
+        # Build layered system prompt
+        layered_prompt = build_layered_prompt(
+            agent_instructions=agent_instructions,
+            agent_path=request.agent_path,
+            workspace=request.workspace,
+        )
+
+        if ctx:
+            await ctx.report_progress(0.3, 1.0, "Executing agent task...")
+
+        # Create internal request for execution (reuse PromptNanoAgentRequest)
+        internal_request = PromptNanoAgentRequest(
+            agentic_prompt=request.agentic_prompt,
+            model=request.model,
+            provider=request.provider,
+            workspace=request.workspace,
+        )
+
+        # Execute agent with custom instructions
+        response = await _execute_nano_agent_async(
+            internal_request,
+            enable_rich_logging=(ctx is None),
+            instructions_override=layered_prompt,
+        )
+
+        if ctx:
+            await ctx.report_progress(1.0, 1.0, "Task completed")
+            if response.success:
+                await ctx.info(SUCCESS_AGENT_COMPLETE.format(response.execution_time_seconds))
+            else:
+                await ctx.error(f"Agent failed: {response.error}")
+
+        # Convert response to dictionary for MCP protocol
+        return response.model_dump()
+
+    except Exception as e:
+        logger.error(f"Error in launch_agent: {str(e)}", exc_info=True)
+
+        if ctx:
+            await ctx.error(f"Execution failed: {str(e)}")
+
+        error_response = PromptNanoAgentResponse(
+            success=False,
+            error=str(e),
+            metadata={"error_type": type(e).__name__}
+        )
+        return error_response.model_dump()
+
+
+async def check_providers(
+    ctx: Any = None
+) -> Dict[str, Any]:
+    """
+    Check the health and availability of all configured LLM providers.
+
+    This tool performs concurrent health checks across OpenAI, Anthropic,
+    Ollama, LM Studio, and Z.ai providers. For each provider, it reports:
+    - Status: "up", "down", or "partial" (partial only for local providers)
+    - Available models: List of model names
+    - Latency: Response time in milliseconds
+    - Error: Error message if status is "down"
+
+    Cloud providers (OpenAI, Anthropic, Z.ai) check API keys and endpoint
+    reachability. Local providers (Ollama, LM Studio) check if the service
+    is running and list loaded models.
+
+    Args:
+        ctx: MCP context (automatically injected)
+
+    Returns:
+        Dictionary containing:
+        - success: Whether health checks completed successfully
+        - providers: Dict with per-provider health status
+        - total_check_time_ms: Total time for all checks
+        - providers_up: Count of providers with status='up'
+        - providers_down: Count of providers with status='down'
+        - providers_partial: Count of providers with status='partial'
+
+    Examples:
+        >>> await check_providers()
+        {
+            "success": True,
+            "providers": {
+                "openai": {"status": "up", "available_models": [...], "latency_ms": 245.3, "error": None},
+                "anthropic": {"status": "up", "available_models": [...], "latency_ms": 0.5, "error": None},
+                "ollama": {"status": "partial", "available_models": [...], "latency_ms": 45.2, "error": None},
+                "lmstudio": {"status": "down", "available_models": [], "latency_ms": None, "error": "..."},
+                "zai": {"status": "up", "available_models": [...], "latency_ms": 0.5, "error": None}
+            },
+            "total_check_time_ms": 245.3,
+            "providers_up": 3,
+            "providers_down": 1,
+            "providers_partial": 1
+        }
+    """
+    try:
+        # Report progress if context is available
+        if ctx:
+            await ctx.report_progress(0, 1, "Checking provider health...")
+
+        # Execute health checks
+        response = await check_all_providers_async()
+
+        # Report progress completion
+        if ctx:
+            await ctx.report_progress(1, 1, "Health check complete")
+
+        # Convert response to dictionary for MCP protocol
+        return response.model_dump()
+
+    except Exception as e:
+        logger.error(f"Error in check_providers: {str(e)}", exc_info=True)
+
+        if ctx:
+            await ctx.error(f"Health check failed: {str(e)}")
+
+        # Return error response as dict
+        return {
+            "success": False,
+            "providers": {},
+            "total_check_time_ms": 0,
+            "providers_up": 0,
+            "providers_down": 0,
+            "providers_partial": 0,
+            "error": str(e)
+        }
 
 
 # Additional utility functions
@@ -699,3 +1086,15 @@ from .nano_agent_tools import (
     list_directory_raw as list_directory,
     get_file_info_raw as get_file_info
 )
+
+
+class NanoAgent:
+    """Wrapper class for nano agent execution methods (for testing purposes)."""
+    
+    async def execute_nano_agent_async(self, request: PromptNanoAgentRequest) -> PromptNanoAgentResponse:
+        """Async execution wrapper."""
+        return await _execute_nano_agent_async(request, enable_rich_logging=False)
+    
+    def _execute_nano_agent(self, request: PromptNanoAgentRequest) -> PromptNanoAgentResponse:
+        """Sync execution wrapper."""
+        return _execute_nano_agent(request, enable_rich_logging=False)

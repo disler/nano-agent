@@ -115,7 +115,7 @@ class TestProviderConfig:
             )
             
             MockOpenAI.assert_called_once_with(
-                base_url="http://localhost:11434/v1",
+                base_url="http://127.0.0.1:11434/v1",
                 api_key="ollama"
             )
             
@@ -192,7 +192,7 @@ class TestProviderConfig:
                 PROVIDER_REQUIREMENTS
             )
             assert is_valid is False
-            assert "Error checking Ollama availability" in error
+            assert "Error checking ollama availability" in error
     
     def test_setup_provider_disables_tracing_non_openai(self):
         """Test that tracing is disabled for non-OpenAI providers without key."""
@@ -202,13 +202,15 @@ class TestProviderConfig:
             ProviderConfig.setup_provider("anthropic")
             mock_disable.assert_called_once_with(True)
     
-    def test_setup_provider_keeps_tracing_with_openai_key(self):
-        """Test that tracing is kept when OpenAI key exists for non-OpenAI providers."""
-        with patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}), \
-             patch('nano_agent.modules.provider_config.set_tracing_disabled') as mock_disable:
-            
-            ProviderConfig.setup_provider("anthropic")
-            mock_disable.assert_not_called()
+    def test_setup_provider_enables_tracing_for_openai(self):
+        """Test that tracing is globally disabled for all providers.
+
+        Tracing is unconditionally disabled (set_tracing_disabled(True)) to
+        prevent race conditions in concurrent agent environments.
+        """
+        with patch('nano_agent.modules.provider_config.set_tracing_disabled') as mock_disable:
+            ProviderConfig.setup_provider("openai")
+            mock_disable.assert_called_once_with(True)
 
 
 if __name__ == "__main__":

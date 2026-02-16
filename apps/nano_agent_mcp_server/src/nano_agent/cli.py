@@ -27,17 +27,28 @@ from .modules.constants import (
     DEFAULT_MODEL,
     DEFAULT_PROVIDER,
     ERROR_NO_API_KEY,
-    DEMO_PROMPTS
+    DEMO_PROMPTS,
+    PROVIDER_REQUIREMENTS
 )
 
 app = typer.Typer()
 console = Console()
 
-def check_api_key():
-    """Check if OpenAI API key is set."""
-    if not os.getenv("OPENAI_API_KEY"):
-        console.print(f"[red]Error: {ERROR_NO_API_KEY}[/red]")
-        console.print("Please set it with: export OPENAI_API_KEY=your-api-key")
+def check_api_key(provider: str = "openai"):
+    """Check if the required credentials are available for the given provider."""
+    # Qwen Cloud: file-based OAuth, not env var
+    if provider == "qwen":
+        from .modules.qwen_auth import QWEN_CREDS_PATH
+        if not QWEN_CREDS_PATH.exists():
+            console.print(f"[red]Error: Qwen OAuth credentials not found at {QWEN_CREDS_PATH}[/red]")
+            console.print("Please run 'qwen' CLI to authenticate first.")
+            sys.exit(1)
+        return
+
+    required_key = PROVIDER_REQUIREMENTS.get(provider)
+    if required_key and not os.getenv(required_key):
+        console.print(f"[red]Error: {required_key} environment variable is not set[/red]")
+        console.print(f"Please set it with: export {required_key}=your-api-key")
         sys.exit(1)
 
 @app.command()
@@ -95,7 +106,7 @@ def run(
     verbose: bool = typer.Option(False, help="Show detailed output")
 ):
     """Run the nano agent with a prompt."""
-    check_api_key()
+    check_api_key(provider)
     
     console.print(Panel(f"[cyan]Running Nano Agent[/cyan]\nModel: {model}\nProvider: {provider}", expand=False))
     console.print(f"\n[yellow]Prompt:[/yellow] {prompt}\n")
@@ -165,7 +176,7 @@ def run(
 @app.command()
 def demo():
     """Run a demo showing various agent capabilities."""
-    check_api_key()
+    check_api_key(DEFAULT_PROVIDER)
     
     console.print(Panel("[cyan]Nano Agent Demo[/cyan]", expand=False))
     
@@ -193,7 +204,7 @@ def demo():
 @app.command()
 def interactive():
     """Run the agent in interactive mode."""
-    check_api_key()
+    check_api_key(DEFAULT_PROVIDER)
     
     console.print(Panel("[cyan]Nano Agent Interactive Mode[/cyan]\nType 'exit' to quit", expand=False))
     

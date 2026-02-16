@@ -23,9 +23,44 @@ class PromptNanoAgentRequest(BaseModel):
         default="gpt-5-mini",
         description="LLM model to use for the agent"
     )
-    provider: Literal["openai", "anthropic", "ollama"] = Field(
+    provider: Literal["openai", "anthropic", "ollama", "lmstudio", "zai", "qwen"] = Field(
         default="openai",
         description="LLM provider for the agent"
+    )
+    workspace: Optional[str] = Field(
+        default=None,
+        description="Working directory for the agent. Shell commands run here. Defaults to cwd."
+    )
+
+
+class LaunchAgentRequest(BaseModel):
+    """Request model for launch_agent MCP tool.
+
+    Deploys an agent with a specific identity (from agent_path/AGENT.md)
+    to work on a project (in workspace directory).
+    """
+    agentic_prompt: str = Field(
+        ...,
+        description="Natural language description of the work to be done",
+        min_length=1,
+        max_length=10000
+    )
+    agent_path: str = Field(
+        ...,
+        description="Path to directory containing the agent's AGENT.md identity file",
+        min_length=1
+    )
+    model: str = Field(
+        default="gpt-5-mini",
+        description="LLM model to use for the agent"
+    )
+    provider: Literal["openai", "anthropic", "ollama", "lmstudio", "zai", "qwen"] = Field(
+        default="openai",
+        description="LLM provider for the agent"
+    )
+    workspace: Optional[str] = Field(
+        default=None,
+        description="Working directory for the agent. Shell commands run here. Defaults to cwd."
     )
 
 
@@ -41,6 +76,103 @@ class PromptNanoAgentResponse(BaseModel):
     execution_time_seconds: Optional[float] = Field(
         default=None,
         description="Total execution time"
+    )
+
+
+class ProviderHealthStatus(BaseModel):
+    """Health status for a single provider."""
+    status: Literal["up", "down", "partial"] = Field(
+        description="Provider health status"
+    )
+    available_models: List[str] = Field(
+        default_factory=list,
+        description="List of available model names"
+    )
+    latency_ms: Optional[float] = Field(
+        default=None,
+        description="Response latency in milliseconds"
+    )
+    error: Optional[str] = Field(
+        default=None,
+        description="Error message if status is 'down'"
+    )
+    loaded_models: Optional[List[str]] = Field(
+        default=None,
+        description="List of models currently loaded in memory (local providers only)"
+    )
+
+
+class ModelCapability(BaseModel):
+    """Per-model capability and settings configuration."""
+    temperature: float = Field(
+        default=0.2,
+        ge=0.0, le=2.0,
+        description="Default temperature for this model"
+    )
+    max_tokens: int = Field(
+        default=16000,
+        gt=0,
+        description="Maximum output tokens for this model"
+    )
+    supports_tools: bool = Field(
+        default=True,
+        description="Whether this model supports function/tool calling"
+    )
+    supports_temperature: bool = Field(
+        default=True,
+        description="Whether this model accepts temperature parameter"
+    )
+    top_p: Optional[float] = Field(
+        default=None,
+        ge=0.0, le=1.0,
+        description="Top-p sampling (None = use model default)"
+    )
+    # Standard OpenAI parameters (None = don't send, use provider default)
+    parallel_tool_calls: Optional[bool] = Field(
+        default=None,
+        description="Enable parallel tool calls (None = provider default)"
+    )
+    frequency_penalty: Optional[float] = Field(
+        default=None,
+        ge=-2.0, le=2.0,
+        description="Frequency penalty [-2.0, 2.0] (None = don't send)"
+    )
+    presence_penalty: Optional[float] = Field(
+        default=None,
+        ge=-2.0, le=2.0,
+        description="Presence penalty [-2.0, 2.0] (None = don't send)"
+    )
+    # Provider-specific parameters passed directly to API via extra_body
+    extra_body: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Provider-specific params passed as extra_body to API call"
+    )
+
+
+class CheckProvidersResponse(BaseModel):
+    """Response model for check_providers MCP tool."""
+    success: bool = Field(description="Whether health checks completed successfully")
+    providers: Dict[str, ProviderHealthStatus] = Field(
+        description="Health status per provider"
+    )
+    total_check_time_ms: float = Field(
+        description="Total time for all checks in milliseconds"
+    )
+    providers_up: int = Field(
+        default=0,
+        description="Count of providers with status='up'"
+    )
+    providers_down: int = Field(
+        default=0,
+        description="Count of providers with status='down'"
+    )
+    providers_partial: int = Field(
+        default=0,
+        description="Count of providers with status='partial'"
+    )
+    error: Optional[str] = Field(
+        default=None,
+        description="Error message if health check itself failed"
     )
 
 
@@ -101,7 +233,7 @@ class CreateFileResponse(BaseModel):
 class AgentConfig(BaseModel):
     """Configuration for the nano agent."""
     model: str = Field(description="LLM model identifier")
-    provider: Literal["openai", "anthropic", "ollama"] = Field(description="LLM provider")
+    provider: Literal["openai", "anthropic", "ollama", "lmstudio", "zai", "qwen"] = Field(description="LLM provider")
     temperature: float = Field(
         default=0.7,
         ge=0.0,
